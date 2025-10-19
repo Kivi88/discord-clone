@@ -1,0 +1,325 @@
+// Prisma Schema for Discord Clone
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// User Model
+model User {
+  id            String   @id @default(uuid())
+  username      String   @unique
+  discriminator String   @default("0001")
+  email         String   @unique
+  passwordHash  String?  // Null for OAuth users
+  avatarUrl     String?
+  status        UserStatus @default(ONLINE)
+  statusMessage String?
+  provider      AuthProvider @default(LOCAL)
+  providerId    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  ownedServers  Server[] @relation("ServerOwner")
+  serverMembers ServerMember[]
+  messages      Message[]
+  reactions     Reaction[]
+  directMessages DirectMessage[]
+  sentFriendRequests FriendRequest[] @relation("SentFriendRequests")
+  receivedFriendRequests FriendRequest[] @relation("ReceivedFriendRequests")
+  auditLogs     AuditLog[]
+  bans          Ban[]
+  refreshTokens RefreshToken[]
+
+  @@index([email])
+  @@index([username])
+  @@map("users")
+}
+
+enum UserStatus {
+  ONLINE
+  IDLE
+  DND
+  INVISIBLE
+  OFFLINE
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+  GITHUB
+}
+
+// Refresh Token Model
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// Server Model
+model Server {
+  id          String   @id @default(uuid())
+  name        String
+  icon        String?
+  description String?
+  ownerId     String
+  owner       User     @relation("ServerOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  channels      Channel[]
+  members       ServerMember[]
+  roles         Role[]
+  invites       Invite[]
+  bans          Ban[]
+  auditLogs     AuditLog[]
+
+  @@index([ownerId])
+  @@map("servers")
+}
+
+// Server Member Model
+model ServerMember {
+  id        String   @id @default(uuid())
+  serverId  String
+  server    Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nickname  String?
+  joinedAt  DateTime @default(now())
+  
+  // Relations
+  roles     MemberRole[]
+
+  @@unique([serverId, userId])
+  @@index([serverId])
+  @@index([userId])
+  @@map("server_members")
+}
+
+// Role Model
+model Role {
+  id          String   @id @default(uuid())
+  serverId    String
+  server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  name        String
+  color       String?  // Hex color
+  position    Int      @default(0)
+  permissions BigInt   @default(0) // Bit mask for permissions
+  mentionable Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  members     MemberRole[]
+
+  @@index([serverId])
+  @@map("roles")
+}
+
+// Member Role Junction
+model MemberRole {
+  id       String       @id @default(uuid())
+  memberId String
+  member   ServerMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  roleId   String
+  role     Role         @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([memberId, roleId])
+  @@index([memberId])
+  @@index([roleId])
+  @@map("member_roles")
+}
+
+// Channel Model
+model Channel {
+  id        String      @id @default(uuid())
+  serverId  String
+  server    Server      @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  name      String
+  type      ChannelType @default(TEXT)
+  topic     String?
+  position  Int         @default(0)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  // Relations
+  messages  Message[]
+
+  @@index([serverId])
+  @@map("channels")
+}
+
+enum ChannelType {
+  TEXT
+  VOICE
+  ANNOUNCEMENT
+}
+
+// Message Model
+model Message {
+  id          String   @id @default(uuid())
+  channelId   String
+  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  content     String   @db.Text
+  attachments Json?    // Array of attachment objects
+  mentions    Json?    // Array of mentioned user IDs
+  edited      Boolean  @default(false)
+  pinned      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  reactions   Reaction[]
+
+  @@index([channelId])
+  @@index([authorId])
+  @@index([createdAt])
+  @@map("messages")
+}
+
+// Reaction Model
+model Reaction {
+  id        String   @id @default(uuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String   // Unicode emoji or custom emoji ID
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+  @@index([userId])
+  @@map("reactions")
+}
+
+// Direct Message Model
+model DirectMessage {
+  id         String   @id @default(uuid())
+  senderId   String
+  sender     User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId String
+  content    String   @db.Text
+  attachments Json?
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([senderId])
+  @@index([receiverId])
+  @@index([createdAt])
+  @@map("direct_messages")
+}
+
+// Friend Request Model
+model FriendRequest {
+  id         String        @id @default(uuid())
+  senderId   String
+  sender     User          @relation("SentFriendRequests", fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId String
+  receiver   User          @relation("ReceivedFriendRequests", fields: [receiverId], references: [id], onDelete: Cascade)
+  status     FriendStatus  @default(PENDING)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@unique([senderId, receiverId])
+  @@index([senderId])
+  @@index([receiverId])
+  @@map("friend_requests")
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  BLOCKED
+}
+
+// Invite Model
+model Invite {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  serverId  String
+  server    Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  maxUses   Int?     // Null for unlimited
+  uses      Int      @default(0)
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([serverId])
+  @@index([code])
+  @@map("invites")
+}
+
+// Ban Model
+model Ban {
+  id        String   @id @default(uuid())
+  serverId  String
+  server    Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String?
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@unique([serverId, userId])
+  @@index([serverId])
+  @@index([userId])
+  @@map("bans")
+}
+
+// Audit Log Model
+model AuditLog {
+  id        String      @id @default(uuid())
+  serverId  String
+  server    Server      @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action    AuditAction
+  targetId  String?     // ID of affected resource
+  changes   Json?       // Object with before/after values
+  reason    String?
+  createdAt DateTime    @default(now())
+
+  @@index([serverId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+enum AuditAction {
+  SERVER_UPDATE
+  CHANNEL_CREATE
+  CHANNEL_UPDATE
+  CHANNEL_DELETE
+  MEMBER_JOIN
+  MEMBER_LEAVE
+  MEMBER_KICK
+  MEMBER_BAN
+  MEMBER_UNBAN
+  MEMBER_UPDATE
+  ROLE_CREATE
+  ROLE_UPDATE
+  ROLE_DELETE
+  MESSAGE_DELETE
+  MESSAGE_BULK_DELETE
+  INVITE_CREATE
+  INVITE_DELETE
+}
